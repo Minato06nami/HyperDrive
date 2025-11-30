@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>PI² HyperDrive | On-Chain Racer</title>
+    <script>
+        // Prevent MetaMask from injecting its provider
+        if (window.ethereum) {
+            window.ethereum.autoRefreshOnNetworkChange = false;
+            // Optional: Remove window.ethereum if you want to strictly control provider injection
+            // delete window.ethereum;
+        }
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/tweetnacl@1.0.3/nacl-fast.min.js"></script>
+    <script>
+        // Prevent EVM wallets from interfering
+        if (window.ethereum) {
+            Object.defineProperty(window, "ethereum", { writable: false });
+        }
+    </script>
+    <style>
+        :root {
+            --neon-pink: #ff00ff;
+            --neon-blue: #00ffff;
+            --neon-yellow: #ffff00;
+            --bg-dark: #0a001a;
+        }
+        
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #000;
+            color: #fff;
+            font-family: 'Courier New', monospace;
+            overflow: hidden;
+            touch-action: none; /* Prevent mobile scroll */
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: radial-gradient(circle, #1a0b2e 0%, #000000 100%);
+        }
+
+        canvas {
+            box-shadow: 0 0 50px rgba(255, 0, 255, 0.2);
+            border: 2px solid var(--neon-blue);
+        }
+
+        /* UI Overlays */
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* Let clicks pass to canvas if needed, but buttons need pointer-events auto */
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            z-index: 10;
+        }
+
+        .hidden { display: none !important; }
+
+        /* HUD (Top Bar) */
+        #screen-hud {
+            justify-content: flex-start;
+            background: transparent;
+        }
+
+        .hud-bar {
+            width: 100%;
+            max-width: 480px;
+            display: flex;
+            justify-content: space-between;
+            padding: 10px 20px;
+            box-sizing: border-box;
+            background: linear-gradient(180deg, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0) 100%);
+            text-shadow: 0 0 5px var(--neon-blue);
+        }
+
+        .hud-stat { display: flex; flex-direction: column; align-items: center; }
+        .label { font-size: 10px; color: #aaa; text-transform: uppercase; letter-spacing: 1px; }
+        .value { font-size: 24px; font-weight: bold; }
+
+        /* Wallet Bar (Bottom) */
+        .wallet-bar {
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            max-width: 480px;
+            background: rgba(0, 20, 40, 0.95);
+            border-top: 1px solid var(--neon-blue);
+            padding: 8px;
+            box-sizing: border-box;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 12px;
+            pointer-events: auto;
+        }
+        
+        .wallet-info { text-align: left; }
+        .addr { color: var(--neon-blue); font-family: monospace; }
+        
+        button {
+            background: transparent;
+            border: 1px solid var(--neon-pink);
+            color: var(--neon-pink);
+            padding: 5px 15px;
+            font-family: inherit;
+            font-weight: bold;
+            cursor: pointer;
+            text-transform: uppercase;
+            transition: all 0.2s;
+            pointer-events: auto;
+        }
+        button:hover { background: var(--neon-pink); color: #000; box-shadow: 0 0 15px var(--neon-pink); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        /* Main Menu / Game Over */
+        .modal {
+            background: rgba(0, 0, 0, 0.85);
+            border: 2px solid var(--neon-blue);
+            padding: 40px;
+            box-shadow: 0 0 30px rgba(0, 255, 255, 0.3);
+            pointer-events: auto;
+            max-width: 350px;
+            width: 80%;
+        }
+
+        h1 {
+            font-size: 42px;
+            margin: 0 0 20px 0;
+            color: #fff;
+            text-shadow: 4px 4px 0 var(--neon-pink);
+            line-height: 1;
+        }
+        
+        h2 { font-size: 32px; color: var(--neon-yellow); margin: 10px 0; }
+
+        .big-btn {
+            background: var(--neon-yellow);
+            color: #000;
+            border: none;
+            font-size: 24px;
+            padding: 15px 40px;
+            margin-top: 20px;
+            clip-path: polygon(10% 0, 100% 0, 100% 80%, 90% 100%, 0 100%, 0 20%);
+        }
+        .big-btn:hover {
+            transform: scale(1.05);
+            background: #fff;
+            box-shadow: 0 0 20px var(--neon-yellow);
+        }
+
+        .instructions { margin-top: 20px; font-size: 12px; color: #888; }
+
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- HUD -->
+    <div id="screen-hud" class="screen hidden">
+        <div class="hud-bar">
+            <div class="hud-stat">
+                <span class="label">Speed</span>
+                <span class="value"><span id="hud-speed">0</span><span style="font-size:12px">km/h</span></span>
+            </div>
+            <div class="hud-stat">
+                <span class="label">Score</span>
+                <span class="value" id="hud-score">0</span>
+            </div>
+            <div class="hud-stat">
+                <span class="label">Coins</span>
+                <span class="value" style="color:var(--neon-yellow)">π <span id="hud-coins">0</span></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Start Screen -->
+    <div id="screen-start" class="screen">
+        <div class="modal">
+            <h1>PI²<br>HYPER<br>DRIVE</h1>
+            <p style="color:var(--neon-blue)">ON-CHAIN INFINITE RACER</p>
+            
+            <button id="btn-start" class="big-btn">RACE</button>
+            
+            <div class="instructions">
+                ARROWS / SWIPE to Drive<br>
+                Collect π Coins<br>
+                Avoid Traffic
+            </div>
+        </div>
+    </div>
+
+    <!-- Game Over -->
+    <div id="screen-gameover" class="screen hidden">
+        <div class="modal">
+            <h1 style="font-size:32px; color:#ff3333; text-shadow:2px 2px 0 #fff">CRASHED</h1>
+            
+            <div class="stat-box">
+                <div class="label">FINAL SCORE</div>
+                <h2 id="final-score">0</h2>
+            </div>
+
+            <div style="margin: 20px 0; border-top: 1px solid #333; padding-top: 15px;">
+                <div style="font-size:10px; color:var(--neon-blue); margin-bottom:5px;">PI² FASTSET CHAIN</div>
+                <button id="btn-submit">SUBMIT SCORE</button>
+                <div id="tx-status" style="font-size:10px; margin-top:5px; height:12px;"></div>
+            </div>
+            
+            <button id="btn-restart" class="big-btn" style="font-size:18px; padding:10px 30px;">RETRY</button>
+        </div>
+    </div>
+
+    <!-- Persistent Wallet Bar -->
+    <div class="wallet-bar">
+        <div class="wallet-info">
+            <div class="addr" id="wallet-addr">Init...</div>
+            <div style="color:#888">Bal: <span id="wallet-bal" style="color:#fff">0</span></div>
+        </div>
+        <button id="btn-faucet">Faucet</button>
+    </div>
+
+</div>
+
+<script type="module" src="main.js"></script>
+
+</body>
+</html>
